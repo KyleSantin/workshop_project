@@ -1,0 +1,167 @@
+Oracle Multitenant Project: Step-by-Step Guide
+================================================
+
+This guide will walk you through setting up the Oracle multitenant database environment for your Travel Agency project. Follow these steps after you have reviewed the `schema.sql` file.
+
+---
+### Part 1: Setup Oracle Environment
+---
+
+The first step is to install an Oracle Database version that supports the multitenant architecture. We recommend the latest free version.
+
+1.  **Download Oracle Database 23c Free:**
+    *   Go to the Oracle website to download it: [https://www.oracle.com/database/free/get-started/](https://www.oracle.com/database/free/get-started/)
+
+2.  **Install the Database:**
+    *   Run the installer and follow the on-screen instructions.
+    *   The installation process will automatically create a Container Database (CDB) for you. The default name is usually `FREE`.
+    *   **IMPORTANT:** You will be prompted to set a single password for the administrative accounts (`SYS`, `SYSTEM`, and `PDBADMIN`). **Remember this password**, as you will need it for all administrative tasks.
+
+3.  **Verify Installation:**
+    *   Once installed, you should have a running CDB. The installer also creates an initial Pluggable Database (PDB), often named `FREEPDB1`.
+
+---
+### Part 2: Create Your First PDB (SALES_PDB)
+---
+
+Now, you'll connect to the main CDB and create the first PDB that will hold your live sales data.
+
+1.  **Connect as SYSDBA:**
+    *   Open a command prompt or terminal.
+    *   Connect to your CDB as the main administrator (`SYS`) using SQL*Plus (which is included with the Oracle installation).
+    *   When prompted for the password, use the one you set during installation.
+
+    ```
+    sqlplus sys as sysdba
+    ```
+
+2.  **Create the SALES_PDB:**
+    *   Run the following command. This creates a new, empty PDB named `SALES_PDB` from the system's "seed" PDB. We also create a local administrator for this PDB named `sales_admin`.
+
+    ```sql
+    -- Create the Pluggable Database for sales data
+    CREATE PLUGGABLE DATABASE SALES_PDB
+      ADMIN USER sales_admin IDENTIFIED BY YourPdbAdminPassword
+      FILE_NAME_CONVERT = ('pdbseed', 'sales_pdb');
+    ```
+    *   **Note:** Replace `YourPdbAdminPassword` with a secure password of your choice.
+
+3.  **Open the new PDB:**
+    *   After creation, you need to open the PDB to make it accessible.
+
+    ```sql
+    -- Open the new PDB for use
+    ALTER PLUGGABLE DATABASE SALES_PDB OPEN;
+    ```
+
+---
+### Part 3: Deploy the Travel Agency Schema
+---
+
+With the `SALES_PDB` running, you will now connect to it and run the `schema.sql` script to create all your tables.
+
+1.  **Connect to SALES_PDB:**
+    *   From your existing SQL*Plus session (still connected as `SYS`), switch the session's container to your new PDB.
+
+    ```sql
+    -- Switch your session to the SALES_PDB container
+    ALTER SESSION SET CONTAINER = SALES_PDB;
+    ```
+
+2.  **Run the Schema Script:**
+    *   Use the `@` command in SQL*Plus to execute your script. You must provide the full, absolute path to your `schema.sql` file.
+
+    ```sql
+    -- Execute the script to create all tables, keys, and relationships
+    @'C:\Users\kyles\deskthoughtprojects\oracle_multitenant_project\schema.sql'
+    ```
+    *   This will create all the tables for the travel agency inside `SALES_PDB`. You may see some "table or view does not exist" errors from the `DROP TABLE` commands if this is the first time you're running it; this is normal and can be ignored.
+
+---
+### Part 4: Clone PDBs for Development and Analytics
+---
+
+Now for the powerful part. Instead of creating more empty PDBs, you will create exact copies (clones) of `SALES_PDB`.
+
+1.  **Return to the Root Container:**
+    *   To perform cloning, you must be connected to the main CDB root.
+
+    ```sql
+    -- Switch your session back to the root container
+    ALTER SESSION SET CONTAINER = CDB$ROOT;
+    ```
+
+2.  **Set SALES_PDB to Read-Only (Temporary):**
+    *   A PDB must be in read-only mode before it can be cloned.
+
+    ```sql
+    ALTER PLUGGABLE DATABASE SALES_PDB CLOSE;
+    ALTER PLUGGABLE DATABASE SALES_PDB OPEN READ ONLY;
+    ```
+
+3.  **Clone the PDBs:**
+    *   Run these commands to create the `DEV_PDB` and `ANALYTICS_PDB` as perfect copies of `SALES_PDB`.
+
+    ```sql
+    -- Create the development PDB from the sales PDB
+    CREATE PLUGGABLE DATABASE DEV_PDB FROM SALES_PDB
+      FILE_NAME_CONVERT = ('sales_pdb', 'dev_pdb');
+
+    -- Create the analytics PDB from the sales PDB
+    CREATE PLUGGABLE DATABASE ANALYTICS_PDB FROM SALES_PDB
+      FILE_NAME_CONVERT = ('sales_pdb', 'analytics_pdb');
+    ```
+
+4.  **Return SALES_PDB to Read-Write:**
+    *   Now that cloning is done, make the `SALES_PDB` usable again.
+
+    ```sql
+    ALTER PLUGGABLE DATABASE SALES_PDB CLOSE;
+    ALTER PLUGGABLE DATABASE SALES_PDB OPEN;
+    ```
+
+5.  **Open the Cloned PDBs:**
+    *   Open the two new PDBs so you can use them.
+
+    ```sql
+    ALTER PLUGGABLE DATABASE DEV_PDB OPEN;
+    ALTER PLUGGABLE DATABASE ANALYTICS_PDB OPEN;
+    ```
+
+---
+### Part 5: Test and Experiment
+---
+
+Your multitenant environment is now fully configured! Here is how you can test the isolation between the PDBs.
+
+1.  **Connect to SALES_PDB and Insert Data:**
+    *   Switch to the `SALES_PDB` and insert a new customer.
+
+    ```sql
+    ALTER SESSION SET CONTAINER = SALES_PDB;
+
+    INSERT INTO CUSTOMER (FirstName, LastName, Email, CustomerType)
+    VALUES ('John', 'Doe', 'john.doe@example.com', 'Retail');
+
+    COMMIT;
+    ```
+
+2.  **Verify the Insert in SALES_PDB:**
+    *   Check that the new customer exists.
+
+    ```sql
+    SELECT * FROM CUSTOMER WHERE Email = 'john.doe@example.com';
+    -- You should see 1 row returned.
+    ```
+
+3.  **Check for the Data in DEV_PDB (Test Isolation):**
+    *   Now, switch to the `DEV_PDB`. The new customer should NOT be here.
+
+    ```sql
+    ALTER SESSION SET CONTAINER = DEV_PDB;
+
+    SELECT * FROM CUSTOMER WHERE Email = 'john.doe@example.com';
+    -- This should return 0 rows, proving the PDBs are isolated.
+    ```
+
+You have now successfully created, deployed, and tested a multitenant database architecture! You can continue to experiment by adding different data to each PDB.
